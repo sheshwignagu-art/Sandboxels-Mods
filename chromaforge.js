@@ -1,4 +1,4 @@
-// SandLab Chromaforge V0.2 — collective casting and mineral synthesis
+// SandLab Chromaforge V0.2.1 — collective casting and mineral synthesis
 // All recipes, colors and new melting ranges are game abstractions, not lab procedures.
 (() => {
     const metals = new Map(), liquidInputs = new Map(), solidInputs = new Map();
@@ -299,42 +299,406 @@
         }
     };
 
-    // Read-only recipe browser in the Tools category.
+    // Read-only, live recipe index. No chemistry or simulation state is changed.
     function openMixGuide(){
-        if(document.getElementById("sandlabMixGuide")) return;
+        if(document.getElementById("sandlabMixGuide")||!document.body) return;
         const overlay=document.createElement("div");
         overlay.id="sandlabMixGuide";
-        overlay.style.cssText="position:fixed;inset:0;z-index:999999;background:#000b;display:flex;align-items:center;justify-content:center;";
-        const panel=document.createElement("div");
-        panel.style.cssText="background:#202024;color:white;border:2px solid #aaa;padding:16px;width:min(720px,90vw);max-height:80vh;overflow:auto;font:16px Arial,sans-serif;text-align:left;";
-        overlay.appendChild(panel);
-        const close=document.createElement("button");close.textContent="Fechar ×";close.style.cssText="float:right;color:black;";close.onclick=()=>overlay.remove();panel.appendChild(close);
-        const title=document.createElement("h2");title.textContent="SandLab Chromaforge — Guia de misturas";panel.appendChild(title);
-        const search=document.createElement("input");search.placeholder="Pesquisar material ou ingrediente...";search.style.cssText="width:95%;padding:8px;color:black;background:white;";panel.appendChild(search);
-        const body=document.createElement("div");panel.appendChild(body);
+        const previousFocus=document.activeElement;
+        const make=(tag,cls="",label="")=>{
+            const n=document.createElement(tag);
+            if(cls)n.className=cls;
+            if(label)n.textContent=label;
+            return n;
+        };
+        const btn=(cls,label,action)=>{
+            const b=make("button",cls,label);b.type="button";b.addEventListener("click",action);return b;
+        };
+        const storage=(key,value)=>{
+            try{if(value===undefined)return localStorage.getItem(key);localStorage.setItem(key,value);}
+            catch(_){}
+        };
+        let lang=storage("sandlabGuideLanguage")==="en"?"en":"pt";
+        const tr=(pt,en)=>lang==="pt"?pt:en;
+        const norm=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/_/g," ");
+        const titleCase=v=>String(v).replace(/^sl_/,"").replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase());
+        const name=id=>id===null?tr("Consumido","Consumed"):elements[id]?.name||titleCase(id);
+        const palette=id=>{
+            const c=elements[id]?.color, a=Array.isArray(c)?c:[c];
+            return a.filter(v=>typeof v==="string"&&v.length>0&&v.length<100).slice(0,12);
+        };
+        const asOptions=v=>Array.isArray(v)?v.flat(Infinity):[v];
+        const realIds=v=>asOptions(v).filter(k=>typeof k==="string");
+        const categories=["all","cast","mineral","reaction","variant","saved"];
+        const groupName=k=>({all:tr("Tudo","All"),cast:tr("Fundição","Casting"),mineral:tr("Minerais","Minerals"),reaction:tr("Reações","Reactions"),variant:tr("Variantes","Variants"),saved:tr("Favoritos","Favorites")})[k];
+        const groupIcon={all:"▦",cast:"▰",mineral:"◆",reaction:"⚗",variant:"◈",saved:"☆"};
+        const prefKey="sandlabGuideFavorites";
+        let saved=new Set();
+        try{const raw=JSON.parse(storage(prefKey)||"[]");if(Array.isArray(raw))saved=new Set(raw.filter(x=>typeof x==="string"));}catch(_){}
+        // Each result group represents a possible outcome for one source pixel.
+        // Array outcomes are alternatives, never simultaneous products.
         const rows=[];
-        for(const r of recipes) rows.push(["Fundição",r.name,Object.entries(r.parts).map(([k,v])=>k+" × "+v).join(" + ")+" → "+r.name]);
-        for(const r of minerals) if(r.parts) rows.push(["Mineral Flux",r.name,Object.entries(r.parts).map(([k,v])=>k+" × "+v).join(" + ")+" → "+r.name]);
-        const show=v=>Array.isArray(v)?v.map(show).join(" / "):v===null?"desaparece":String(v);
-        for(const [id,e] of Object.entries(elements)) for(const [other,r] of Object.entries(e.reactions||{})){
-            if(!r||(!("elem1" in r)&&!("elem2" in r))) continue;
-            const name=k=>elements[k]?.name||k;
-            const out=[("elem1" in r)?show(r.elem1):id,("elem2" in r)?show(r.elem2):other].join(" + ");
-            rows.push(["Reações do jogo",name(id)+" + "+name(other),out+(r.chance!==undefined?" | chance: "+(r.chance*100)+"%":"")+(r.tempMin!==undefined?" | mín. "+r.tempMin+" °C":"")+(r.tempMax!==undefined?" | máx. "+r.tempMax+" °C":"")]);
+        const sourceId=k=>metals.get(k)?.solid||(k==="carbon"?carbon:undefined);
+        const mineralIds=k=>[...mineralInputs].filter(([,key])=>key===k).map(([id])=>id).filter(exist);
+        const ingredient=(k,qty,ids)=>({key:k,qty,ids:[...new Set(ids.filter(Boolean))],label:metals.get(k)?.name||(k==="carbon"?"Carbon":symbolic[k]||titleCase(k))});
+        for(const r of recipes){
+            rows.push({id:"cast:"+r.key,kind:"cast",title:r.name,primary:r.solid,out:[[r.solid]],
+                inputs:Object.entries(r.parts).map(([k,n])=>ingredient(k,n,[sourceId(k),metals.get(k)?.melt])),
+                fiction:r.fiction,recipe:r});
         }
-        function render(){
-            body.replaceChildren();
-            const q=search.value.toLowerCase().trim();
-            for(const group of ["Fundição","Mineral Flux","Reações do jogo"]){
-                const matches=rows.filter(r=>r[0]===group&&r.join(" ").toLowerCase().includes(q));
-                if(!matches.length) continue;
-                const h=document.createElement("h3");h.textContent=group+" ("+matches.length+")";body.appendChild(h);
-                for(const r of matches){const line=document.createElement("div");line.style.cssText="padding:7px 0;border-bottom:1px solid #555;";line.textContent=r[1]+" — "+r[2];body.appendChild(line);}
+        for(const r of minerals)if(r.parts){
+            rows.push({id:"mineral:"+r.key,kind:"mineral",title:r.name,primary:r.id,out:[[r.id]],
+                inputs:Object.entries(r.parts).map(([k,n])=>ingredient(k,n,[sourceId(k),...mineralIds(k)])),recipe:r});
+        }
+        for(const [id,e] of Object.entries(elements)){
+            for(const [other,r] of Object.entries(e?.reactions||{})){
+                if(!r||typeof r!=="object"||(!("elem1" in r)&&!("elem2" in r)))continue;
+                const out=[asOptions(r.elem1===undefined?id:r.elem1),asOptions(r.elem2===undefined?other:r.elem2)];
+                rows.push({id:"rx:"+id+":"+other,kind:"reaction",title:name(id)+" + "+name(other),
+                    primary:out.flat().find(v=>typeof v==="string"&&v!==id&&v!==other)||id,out,
+                    inputs:[id,other].map(k=>({key:k,ids:[k],label:name(k)})),rule:r});
             }
         }
-        search.oninput=render;overlay.onclick=e=>{if(e.target===overlay)overlay.remove();};document.body.appendChild(overlay);render();search.focus();
+        const custom=new Set([...metals.values()].map(r=>r.solid).concat(recipes.map(r=>r.solid),minerals.map(r=>r.id)));
+        for(const id of custom){
+            const e=elements[id];if(!e)continue;
+            for(const [prop,kind,threshold] of [["breakInto","break"],["stateHigh","heat",e.tempHigh],["stateLow","cool",e.tempLow]]){
+                if(!e[prop]||!realIds(e[prop]).length)continue;
+                const out=asOptions(e[prop]);
+                rows.push({id:"variant:"+id+":"+prop,kind:"variant",subkind:kind,title:name(id),primary:realIds(out)[0],out:[out],
+                    inputs:[{key:id,ids:[id],label:name(id)}],threshold,source:id});
+            }
+        }
+        const variantName=k=>({break:tr("Esmagar","Smash"),heat:tr("Aquecer","Heat"),cool:tr("Resfriar","Cool")})[k];
+        const optionText=v=>[...new Set(v)].map(name).join(" / ");
+        const summary=r=>r.out.map(optionText).join(" + ");
+        const inputText=r=>r.inputs.map(i=>(i.qty!==undefined?i.qty+"× ":"")+i.label).join(" + ");
+        const searchable=r=>norm([r.title,r.id,r.kind,groupName(r.kind),r.subkind?variantName(r.subkind):"",r.inputs.map(i=>[i.label,i.key,...i.ids,...i.ids.map(name)].join(" ")).join(" "),summary(r),...r.out.flat(),r.fiction?tr("ficção fictício experimental","fiction fictional experimental"):""].join(" "));
+        let index=new Map(),category="all",query="",material=null,sort="default",onlyMulti=false,selected=null,limit=36,filtered=[];
+        const rebuildIndex=()=>{index=new Map(rows.map(r=>[r.id,searchable(r)]));};
+        rebuildIndex();
+        const css=make("style");
+        css.textContent=`
+#sandlabMixGuide{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;background:rgba(3,8,10,.82);backdrop-filter:blur(5px);padding:16px;font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#e4eee8;text-align:left;color-scheme:dark;--mint:#8af4b0;--muted:#91a69e;--border:#2b3b35;--panel:#121c19}
+#sandlabMixGuide,#sandlabMixGuide *{box-sizing:border-box}
+#sandlabMixGuide button,#sandlabMixGuide input,#sandlabMixGuide select{font:inherit;letter-spacing:normal;text-transform:none;line-height:1.35;cursor:pointer;margin:0;box-shadow:none;text-shadow:none;min-width:0}
+#sandlabMixGuide button{color:inherit;background:transparent;border:1px solid transparent;border-radius:7px;padding:7px 10px;white-space:normal}
+#sandlabMixGuide button:hover{background:#22342c;border-color:#435a4c}
+#sandlabMixGuide button:focus-visible,#sandlabMixGuide input:focus-visible,#sandlabMixGuide select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+#sandlabMixGuide .mg-panel{width:min(1240px,100%);height:min(840px,calc(100vh - 32px));max-height:100%;background:#101815;border:1px solid #456452;border-radius:15px;box-shadow:0 25px 100px #000a;display:flex;flex-direction:column;overflow:hidden;min-height:0}
+#sandlabMixGuide .mg-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:19px 24px;background:linear-gradient(110deg,#172a21,#141e1a 65%);border-bottom:1px solid var(--border)}
+#sandlabMixGuide .mg-brand{display:flex;align-items:center;gap:14px;min-width:0}
+#sandlabMixGuide .mg-logo{width:46px;height:46px;flex:none;display:grid;place-items:center;color:#b5ffd0;background:#223b2c;border:1px solid #40654e;border-radius:10px;font-size:28px}
+#sandlabMixGuide .mg-kicker{display:block;color:var(--mint);font:600 10px/1.3 ui-monospace,monospace;letter-spacing:.17em;margin-bottom:3px}
+#sandlabMixGuide h2,#sandlabMixGuide h3,#sandlabMixGuide p{margin:0;padding:0;font-family:inherit;color:inherit;text-align:left;letter-spacing:normal;text-shadow:none}
+#sandlabMixGuide h2{font-size:25px;font-weight:750;line-height:1.1}
+#sandlabMixGuide h3{font-size:19px;line-height:1.25;font-weight:700}
+#sandlabMixGuide .mg-header-actions{display:flex;align-items:center;gap:8px;flex:none}
+#sandlabMixGuide .mg-icon-button{background:#1a2922;border-color:#365045;font-weight:650}
+#sandlabMixGuide .mg-close{font-size:22px;line-height:1;width:38px;height:38px;padding:0}
+#sandlabMixGuide .mg-layout{display:grid;grid-template-columns:190px minmax(0,1fr) 340px;flex:1;min-height:0}
+#sandlabMixGuide .mg-nav{border-right:1px solid var(--border);padding:18px 12px;display:flex;flex-direction:column;gap:5px;min-height:0;overflow:auto;background:#131e19}
+#sandlabMixGuide .mg-nav button{display:flex;align-items:center;gap:9px;text-align:left;width:100%;padding:10px 9px;font-weight:600;color:#b7c8be}
+#sandlabMixGuide .mg-nav button[aria-pressed="true"]{color:var(--mint);background:#203b2b;border-color:#3b6650}
+#sandlabMixGuide .mg-nav-icon{font-size:17px;width:20px;text-align:center}
+#sandlabMixGuide .mg-count{font:11px ui-monospace,monospace;color:#91a69e;margin-left:auto}
+#sandlabMixGuide .mg-section-label{font:650 10px ui-monospace,monospace;color:#8ca298;text-transform:uppercase;letter-spacing:.10em;margin:0 0 5px 5px}
+#sandlabMixGuide .mg-nav-foot{margin-top:auto;font-size:11px;color:#95ac9f;padding:12px 7px;border-top:1px solid var(--border)}
+#sandlabMixGuide .mg-main{display:flex;flex-direction:column;min-width:0;min-height:0}
+#sandlabMixGuide .mg-toolbar{padding:16px 18px 11px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--border)}
+#sandlabMixGuide .mg-searchline{display:flex;align-items:center;gap:8px;background:#0b1510;border:1px solid #375144;border-radius:8px;padding:3px 9px;min-width:0}
+#sandlabMixGuide .mg-searchline:focus-within{border-color:var(--mint)}
+#sandlabMixGuide .mg-search-icon{color:var(--mint);font-size:20px;padding-right:2px}
+#sandlabMixGuide input[type="search"]{width:100%;background:transparent!important;border:0!important;outline:0!important;color:#eaffed!important;padding:9px 0;cursor:text;box-shadow:none;min-width:0;font-size:14px}
+#sandlabMixGuide input::placeholder{color:#81958a;opacity:1}
+#sandlabMixGuide .mg-search-clear{color:var(--muted);padding:4px 8px}
+#sandlabMixGuide .mg-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#sandlabMixGuide select{padding:8px;background:#192720;color:#d6e7dc;border:1px solid #354a3d;border-radius:7px;max-width:100%}
+#sandlabMixGuide .mg-filter{background:#192720;border-color:#354a3d;color:#b7cabe}
+#sandlabMixGuide .mg-filter[aria-pressed="true"]{background:#263c2e;border-color:#6eb58a;color:var(--mint)}
+#sandlabMixGuide .mg-material-filter{color:var(--mint);background:#20392b;border:1px solid #4d795b}
+#sandlabMixGuide .mg-results-head{display:flex;justify-content:space-between;align-items:center;gap:5px;color:#a6b9ad;font-size:12px}
+#sandlabMixGuide .mg-results-head strong{font-size:13px;color:#e1f1e7}
+#sandlabMixGuide .mg-list{flex:1;min-height:0;overflow:auto;padding:14px 18px 20px;scrollbar-color:#456450 #111914;overscroll-behavior:contain}
+#sandlabMixGuide .mg-card-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:10px;align-content:start}
+#sandlabMixGuide .mg-card{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:13px;text-align:left;border:1px solid #30433a;background:#18231e;border-radius:10px;padding:12px;min-width:0;min-height:119px;cursor:pointer}
+#sandlabMixGuide .mg-card:hover{border-color:#56725f;background:#1e2d25}
+#sandlabMixGuide .mg-card[data-selected="true"]{border-color:#7de8a6;background:#203328;box-shadow:inset 0 0 0 1px #416e50}
+#sandlabMixGuide .mg-card-head{display:flex;gap:10px;align-items:center;min-width:0}
+#sandlabMixGuide .mg-card-title{font-size:14px;color:#edf8f0;font-weight:700;overflow-wrap:anywhere;line-height:1.25}
+#sandlabMixGuide .mg-card-text{min-width:0;flex:1}
+#sandlabMixGuide .mg-card-sub{font-size:11px;color:#a7b8ad;margin-top:4px}
+#sandlabMixGuide .mg-badge{font:650 10px/1.3 ui-monospace,monospace;padding:4px 7px;border-radius:5px;white-space:normal;display:inline-block;color:#b9d4f7;background:#233445;border:1px solid #385674}
+#sandlabMixGuide .mg-badge[data-kind="cast"]{color:#f7cb91;background:#3b2c1b;border-color:#684b2a}
+#sandlabMixGuide .mg-badge[data-kind="mineral"]{color:#d9baff;background:#352846;border-color:#594273}
+#sandlabMixGuide .mg-badge[data-kind="variant"]{color:#a7ead5;background:#1e3932;border-color:#386052}
+#sandlabMixGuide .mg-badge[data-kind="fiction"]{color:#ffcfde;background:#482b3b;border-color:#72425a}
+#sandlabMixGuide .mg-card-bottom{display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:space-between}
+#sandlabMixGuide .mg-card-ingredients{font-size:11px;color:#b4c7ba;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#sandlabMixGuide .mg-star{font-size:20px;line-height:1;padding:4px 6px;color:#9eb3a6}
+#sandlabMixGuide .mg-star[aria-pressed="true"]{color:#ffda7c}
+#sandlabMixGuide .mg-swatch{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);width:36px;height:36px;flex:none;border:2px solid #78918577;border-radius:4px;overflow:hidden;background:#25332c;image-rendering:pixelated}
+#sandlabMixGuide .mg-swatch i{display:block;width:100%;height:100%}
+#sandlabMixGuide .mg-swatch.mg-large{width:64px;height:64px;border-width:3px;border-radius:6px}
+#sandlabMixGuide .mg-detail{border-left:1px solid var(--border);background:#141f19;padding:20px;overflow:auto;min-height:0;scrollbar-color:#456450 #111914;overscroll-behavior:contain}
+#sandlabMixGuide .mg-detail-top{display:flex;gap:13px;align-items:center;margin:0 0 16px}
+#sandlabMixGuide .mg-detail-title{min-width:0;overflow-wrap:anywhere;flex:1}
+#sandlabMixGuide .mg-badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+#sandlabMixGuide .mg-detail-section{border-top:1px solid #304037;margin-top:17px;padding-top:15px}
+#sandlabMixGuide .mg-detail-section h4{margin:0 0 9px;font:650 11px ui-monospace,monospace;letter-spacing:.08em;color:#a5b9ac;text-transform:uppercase}
+#sandlabMixGuide .mg-ingredient{display:flex;align-items:center;gap:9px;width:100%;text-align:left;margin:5px 0!important;padding:7px!important;background:#1b2a21;border-color:#344a3b}
+#sandlabMixGuide .mg-ingredient .mg-swatch{width:30px;height:30px}
+#sandlabMixGuide .mg-ingredient span:nth-child(2){flex:1;overflow-wrap:anywhere;min-width:0}
+#sandlabMixGuide .mg-qty{font:650 13px ui-monospace,monospace;color:var(--mint)}
+#sandlabMixGuide .mg-equation-arrow{text-align:center!important;font-size:20px;color:var(--mint);padding:6px 0!important}
+#sandlabMixGuide .mg-output{background:#203428;border:1px solid #45694d;padding:8px;border-radius:8px;margin-top:5px}
+#sandlabMixGuide .mg-output .mg-ingredient{margin:4px 0!important;background:#253a2c}
+#sandlabMixGuide .mg-output-label{font-size:11px;color:#b0c6b6;padding:3px 1px}
+#sandlabMixGuide .mg-note{font-size:12px;line-height:1.6;color:#aebfb4;overflow-wrap:anywhere}
+#sandlabMixGuide .mg-steps{margin:0;padding-left:20px;color:#d1e0d4;font-size:13px;line-height:1.6}
+#sandlabMixGuide .mg-steps li{margin:0 0 6px;padding-left:3px}
+#sandlabMixGuide .mg-conditions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:0 0 10px}
+#sandlabMixGuide .mg-condition{padding:8px;background:#1c2b22;border:1px solid #34483b;border-radius:7px;min-width:0;overflow-wrap:anywhere}
+#sandlabMixGuide .mg-condition span{display:block;font-size:10px;color:#acbdb1}
+#sandlabMixGuide .mg-condition strong{font:650 13px/1.4 ui-monospace,monospace;color:#dbf3df}
+#sandlabMixGuide .mg-id{font:11px/1.5 ui-monospace,monospace;color:#a2b9aa;overflow-wrap:anywhere}
+#sandlabMixGuide .mg-empty{padding:45px 15px;text-align:center;color:#a5b8ad;font-size:14px}
+#sandlabMixGuide .mg-empty strong{display:block;color:#e1ece4;margin-bottom:8px;font-size:16px}
+#sandlabMixGuide .mg-more{display:block;width:100%;margin:12px 0 0;background:#21372a;border-color:#456d50;color:var(--mint);font-weight:600}
+#sandlabMixGuide .mg-detail-back{display:none}
+#sandlabMixGuide .mg-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 20px;border-top:1px solid var(--border);font:11px ui-monospace,monospace;color:#9eb1a5;background:#111b16}
+#sandlabMixGuide [hidden]{display:none!important}
+@media(max-width:1000px){#sandlabMixGuide .mg-layout{grid-template-columns:155px minmax(0,1fr) 300px}#sandlabMixGuide .mg-detail{padding:16px}#sandlabMixGuide .mg-nav button{gap:5px;padding:9px 6px}#sandlabMixGuide .mg-toolbar,#sandlabMixGuide .mg-list{padding-left:12px;padding-right:12px}}
+@media(max-width:760px){#sandlabMixGuide{padding:6px}#sandlabMixGuide .mg-panel{height:calc(100dvh - 12px);border-radius:10px}#sandlabMixGuide .mg-header{padding:12px;gap:6px}#sandlabMixGuide h2{font-size:22px}#sandlabMixGuide .mg-logo{height:36px;width:36px;font-size:23px}#sandlabMixGuide .mg-layout{display:flex;flex-direction:column;position:relative}#sandlabMixGuide .mg-nav{flex:none;flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:7px;border-right:0;border-bottom:1px solid var(--border);gap:4px}#sandlabMixGuide .mg-nav button{white-space:nowrap;width:auto;flex:none;gap:5px;font-size:12px;padding:7px}#sandlabMixGuide .mg-nav .mg-section-label,#sandlabMixGuide .mg-nav-foot{display:none}#sandlabMixGuide .mg-nav-icon{width:auto;font-size:14px}#sandlabMixGuide .mg-main{flex:1}#sandlabMixGuide .mg-detail{display:none;position:absolute;inset:0;z-index:2;border:0;padding:16px}#sandlabMixGuide .mg-layout[data-mobile-detail="true"] .mg-detail{display:block}#sandlabMixGuide .mg-detail-back{display:block;margin-bottom:16px!important;background:#1b2a21;border-color:#41584a}#sandlabMixGuide .mg-footer{padding:8px 12px}#sandlabMixGuide .mg-footer span:last-child{display:none}}
+@media(max-height:480px) and (min-width:761px){#sandlabMixGuide .mg-header{padding:8px 16px}#sandlabMixGuide .mg-footer{display:none}#sandlabMixGuide .mg-toolbar{padding-top:8px;padding-bottom:8px}}
+`;
+        overlay.appendChild(css);
+        const panel=make("section","mg-panel");panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","true");panel.setAttribute("aria-labelledby","sandlabMixGuideTitle");
+        const header=make("header","mg-header"),brand=make("div","mg-brand"),logo=make("div","mg-logo","⚗");
+        logo.setAttribute("aria-hidden","true");brand.appendChild(logo);
+        const heading=make("div"),kicker=make("span","mg-kicker","SANDLAB / CHROMAFORGE"),h2=make("h2","","Mix Guide");h2.id="sandlabMixGuideTitle";
+        heading.append(kicker,h2);brand.appendChild(heading);header.appendChild(brand);
+        const actions=make("div","mg-header-actions");
+        const langButton=btn("mg-icon-button","EN",()=>{lang=lang==="pt"?"en":"pt";storage("sandlabGuideLanguage",lang);localize();rebuildIndex();refresh(false);});
+        const closeButton=btn("mg-icon-button mg-close","×",close);
+        actions.append(langButton,closeButton);header.appendChild(actions);panel.appendChild(header);
+        const layout=make("div","mg-layout"),nav=make("nav","mg-nav"),main=make("main","mg-main"),detail=make("aside","mg-detail");
+        layout.append(nav,main,detail);panel.appendChild(layout);
+        const toolbar=make("div","mg-toolbar"),searchLine=make("div","mg-searchline"),searchIcon=make("span","mg-search-icon","⌕");
+        searchIcon.setAttribute("aria-hidden","true");
+        const search=make("input");search.type="search";search.autocomplete="off";search.spellcheck=false;
+        const clear=btn("mg-search-clear","×",()=>{search.value="";query="";material=null;limit=36;refresh(true);search.focus();});
+        searchLine.append(searchIcon,search,clear);toolbar.appendChild(searchLine);
+        const filters=make("div","mg-filters"),sortSelect=make("select"),multi=btn("mg-filter","3+",()=>{onlyMulti=!onlyMulti;limit=36;refresh(true);});
+        const matButton=btn("mg-material-filter","",()=>{material=null;limit=36;refresh(true);});
+        filters.append(sortSelect,multi,matButton);toolbar.appendChild(filters);
+        const resultHead=make("div","mg-results-head"),resultText=make("strong"),resultNote=make("span");resultHead.append(resultText,resultNote);toolbar.appendChild(resultHead);
+        const list=make("div","mg-list");list.setAttribute("aria-label","Recipes");
+        const cards=make("div","mg-card-list");list.appendChild(cards);
+        const more=btn("mg-more","",()=>{limit+=36;renderList(false);});list.appendChild(more);
+        main.append(toolbar,list);
+        const footer=make("footer","mg-footer"),foot1=make("span","","CHROMAFORGE • V0.2.1"),foot2=make("span");footer.append(foot1,foot2);panel.appendChild(footer);overlay.appendChild(panel);
+        function close(){
+            overlay.remove();
+            if(previousFocus?.isConnected&&typeof previousFocus.focus==="function")previousFocus.focus();
+        }
+        function localize(){
+            langButton.textContent=lang==="pt"?"EN":"PT";langButton.title=tr("Change to English","Mudar para português");
+            closeButton.setAttribute("aria-label",tr("Fechar guia","Close guide"));closeButton.title=tr("Fechar (Esc)","Close (Esc)");
+            search.placeholder=tr("Buscar material, ingrediente ou produto…","Search material, ingredient or result…");
+            search.setAttribute("aria-label",search.placeholder);clear.setAttribute("aria-label",tr("Limpar busca","Clear search"));
+            sortSelect.replaceChildren();
+            for(const [val,label] of [["default",tr("Ordem do catálogo","Catalog order")],["az","A–Z"],["za","Z–A"],["ingredients",tr("Mais ingredientes","Most ingredients")]]){
+                const opt=make("option","",label);opt.value=val;sortSelect.appendChild(opt);
+            }
+            sortSelect.value=sort;sortSelect.setAttribute("aria-label",tr("Ordenar","Sort"));
+            multi.textContent=tr("3+ ingredientes","3+ ingredients");
+            foot2.textContent=tr("ESC para fechar · Receitas virtuais","ESC to close · Virtual recipes");
+            nav.setAttribute("aria-label",tr("Categorias","Categories"));list.setAttribute("aria-label",tr("Receitas","Recipes"));
+        }
+        function swatch(id,large=false){
+            const sw=make("span","mg-swatch"+(large?" mg-large":""));sw.setAttribute("aria-hidden","true");
+            const colors=palette(id);if(!colors.length)colors.push(id===null?"#38433d":"#60796b","#435b4d");
+            const order=[1,3,0,2,4,2,1,0,0,4,3,1,2,0,1,3];
+            for(const j of order){const square=make("i");square.style.backgroundColor=colors[j%colors.length];sw.appendChild(square);}
+            return sw;
+        }
+        function badge(kind){
+            const b=make("span","mg-badge",kind==="fiction"?tr("Fictício","Fictional"):groupName(kind));b.dataset.kind=kind;return b;
+        }
+        function toggleSaved(id){
+            const fromDetail=detail.contains(document.activeElement);
+            if(saved.has(id))saved.delete(id);else saved.add(id);
+            storage(prefKey,JSON.stringify([...saved]));
+            refresh(false);
+            if(fromDetail)detail.querySelector(".mg-star")?.focus();
+            else [...cards.children].find(c=>c.dataset.recipe===id)?.querySelector(".mg-star")?.focus();
+        }
+        function star(r){
+            const b=btn("mg-star",saved.has(r.id)?"★":"☆",e=>{e.stopPropagation();toggleSaved(r.id);});
+            b.setAttribute("aria-pressed",String(saved.has(r.id)));b.setAttribute("aria-label",saved.has(r.id)?tr("Remover dos favoritos","Remove favorite"):tr("Adicionar aos favoritos","Add favorite"));b.title=b.getAttribute("aria-label");return b;
+        }
+        function renderNav(){
+            nav.replaceChildren(make("div","mg-section-label",tr("Catálogo","Catalog")));
+            for(const k of categories){
+                const b=btn("","",()=>{category=k;limit=36;layout.dataset.mobileDetail="false";refresh(true);});
+                b.setAttribute("aria-pressed",String(k===category));
+                const count=k==="all"?rows.length:k==="saved"?rows.filter(r=>saved.has(r.id)).length:rows.filter(r=>r.kind===k).length;
+                const ic=make("span","mg-nav-icon",groupIcon[k]);ic.setAttribute("aria-hidden","true");
+                b.append(ic,make("span","",groupName(k)),make("span","mg-count",String(count)));nav.appendChild(b);
+            }
+            nav.appendChild(make("div","mg-nav-foot",tr("Receitas lidas dos elementos carregados. Regras internas sem produtos explícitos não aparecem.","Recipes read from loaded elements. Internal rules without explicit products are not listed.")));
+        }
+        function matchesMaterial(r){
+            if(!material)return true;
+            return r.inputs.some(i=>i.ids.includes(material)||i.key===material)||r.out.flat().includes(material);
+        }
+        function refresh(reset){
+            renderNav();multi.setAttribute("aria-pressed",String(onlyMulti));
+            matButton.hidden=!material;if(material)matButton.textContent=name(material)+" ×";
+            clear.hidden=!query&&!material;
+            const terms=norm(query).trim().split(/\s+/).filter(Boolean);
+            filtered=rows.filter(r=>(category==="all"||(category==="saved"?saved.has(r.id):r.kind===category))&&(!onlyMulti||r.inputs.length>=3)&&matchesMaterial(r)&&terms.every(t=>index.get(r.id).includes(t)));
+            if(sort==="az"||sort==="za")filtered.sort((a,b)=>(sort==="az"?1:-1)*a.title.localeCompare(b.title));
+            else if(sort==="ingredients")filtered.sort((a,b)=>b.inputs.length-a.inputs.length);
+            if(!filtered.some(r=>r.id===selected))selected=filtered[0]?.id||null;
+            renderList(reset);renderDetail(reset);
+        }
+        function selectRow(r){
+            selected=r.id;layout.dataset.mobileDetail="true";
+            for(const card of cards.children){const active=card.dataset.recipe===r.id;card.dataset.selected=String(active);card.querySelector(".mg-card-title")?.setAttribute("aria-pressed",String(active));}
+            renderDetail(true);
+            if(window.innerWidth<=760)detail.querySelector("button")?.focus();
+        }
+        function renderList(reset){
+            const oldScroll=list.scrollTop;cards.replaceChildren();
+            resultText.textContent=filtered.length+" "+tr(filtered.length===1?"resultado":"resultados",filtered.length===1?"result":"results");
+            resultNote.textContent=filtered.length>limit?tr("Mostrando ","Showing ")+limit:"";
+            more.hidden=filtered.length<=limit;more.textContent=tr("Mostrar mais","Show more")+" ("+(Math.max(0,filtered.length-limit))+")";
+            if(!filtered.length){
+                const empty=make("div","mg-empty");empty.append(make("strong","",tr("Nenhuma receita encontrada","No recipes found")),make("p","",tr("Tente outro material ou limpe os filtros.","Try another material or clear the filters.")));
+                cards.appendChild(empty);
+            }
+            for(const r of filtered.slice(0,limit)){
+                const card=make("article","mg-card");card.dataset.recipe=r.id;card.dataset.selected=String(r.id===selected);
+                const head=make("div","mg-card-head"),text=make("div","mg-card-text");
+                const title=btn("mg-card-title",r.title,()=>selectRow(r));title.style.cssText="display:block;text-align:left;font:700 14px/1.25 system-ui,sans-serif;color:#edf8f0;border:0;padding:0;background:none;overflow-wrap:anywhere;width:100%";
+                title.setAttribute("aria-label",tr("Ver receita: ","View recipe: ")+r.title);title.setAttribute("aria-pressed",String(r.id===selected));
+                text.append(title,make("div","mg-card-sub",r.kind==="reaction"?tr("Contato","Contact"):r.kind==="variant"?variantName(r.subkind)+" → "+summary(r):r.inputs.length+" "+tr("ingredientes","ingredients")));
+                head.append(swatch(r.primary),text,star(r));
+                const bottom=make("div","mg-card-bottom");bottom.appendChild(badge(r.kind));if(r.fiction)bottom.appendChild(badge("fiction"));
+                card.append(head,make("div","mg-card-ingredients",r.kind==="reaction"?summary(r):inputText(r)),bottom);
+                card.addEventListener("click",e=>{if(!e.target.closest("button"))selectRow(r);});
+                cards.appendChild(card);
+            }
+            list.scrollTop=reset?0:oldScroll;
+        }
+        function findMaterial(id){
+            material=id;category="all";query="";search.value="";onlyMulti=false;limit=36;layout.dataset.mobileDetail="false";refresh(true);
+        }
+        const section=(parent,label)=>{
+            const s=make("section","mg-detail-section");s.appendChild(make("h4","",label));parent.appendChild(s);return s;
+        };
+        function materialButton(label,id,qty){
+            const b=btn("mg-ingredient","",()=>findMaterial(id));b.disabled=id===null||id===undefined;
+            if(!b.disabled)b.title=tr("Buscar todas as receitas com ","Find all recipes with ")+name(id);
+            b.append(swatch(id),make("span","",label));
+            if(qty!==undefined)b.appendChild(make("span","mg-qty","×"+qty));return b;
+        }
+        function condition(grid,k,v){
+            if(v===undefined||v===null)return;
+            const box=make("div","mg-condition");box.append(make("span","",k),make("strong","",String(v)));grid.appendChild(box);
+        }
+        function renderDetail(reset){
+            const old=detail.scrollTop;detail.replaceChildren();
+            const back=btn("mg-detail-back",tr("‹ Voltar ao catálogo","‹ Back to catalog"),()=>{layout.dataset.mobileDetail="false";search.focus();});detail.appendChild(back);
+            const r=filtered.find(x=>x.id===selected);
+            if(!r){
+                const empty=make("div","mg-empty");empty.appendChild(make("strong","",tr("Selecione uma receita","Select a recipe")));detail.appendChild(empty);return;
+            }
+            const top=make("div","mg-detail-top"),title=make("div","mg-detail-title"),badges=make("div","mg-badges");
+            badges.appendChild(badge(r.kind));if(r.fiction)badges.appendChild(badge("fiction"));
+            title.append(make("h3","",r.title),badges);
+            top.append(swatch(r.primary,true),title,star(r));detail.appendChild(top);
+            const ingredients=section(detail,tr("Ingredientes","Ingredients"));
+            for(const i of r.inputs){
+                const item=materialButton(i.label,i.ids[0]||i.key,i.qty);
+                ingredients.appendChild(item);
+                if(r.kind==="mineral"&&i.ids.length>1){
+                    const alternatives=i.ids.filter(id=>id!==i.ids[0]&&(!id.startsWith("molten_")));
+                    if(alternatives.length)ingredients.appendChild(make("p","mg-note",tr("Aceita também: ","Also accepts: ")+alternatives.map(name).join(", ")));
+                }
+            }
+            detail.appendChild(make("p","mg-equation-arrow","↓"));
+            const out=make("div","mg-output");out.appendChild(make("div","mg-output-label",tr("Resultado","Result")));
+            r.out.forEach((opts,n)=>{
+                const unique=[...new Set(opts)];
+                if(r.kind==="reaction")out.appendChild(make("p","mg-output-label",tr("Pixel ","Pixel ")+(n+1)+" · "+r.inputs[n].label));
+                if(unique.length>1)out.appendChild(make("p","mg-note",tr("Uma das alternativas:","One of these alternatives:")));
+                for(const id of unique)out.appendChild(materialButton(name(id),id));
+            });
+            detail.appendChild(out);
+            const procedure=section(detail,r.kind==="reaction"?tr("Condições da reação","Reaction conditions"):tr("Como fazer no jogo","How to make in-game"));
+            if(r.kind==="cast"||r.kind==="mineral"){
+                const total=r.inputs.reduce((sum,i)=>sum+i.qty,0),grid=make("div","mg-conditions");
+                condition(grid,tr("Proporção total","Total ratio"),total+" px");
+                if(r.kind==="cast")condition(grid,tr("Fusão do produto","Product melting point"),(elements[r.primary]?.tempHigh??r.recipe.mp)+" °C");
+                else condition(grid,tr("Área de ação","Action area"),"5 × 5");
+                procedure.appendChild(grid);
+                const steps=make("ol","mg-steps");
+                const items=r.kind==="cast"?[
+                    tr("Use a proporção de pixels indicada. Derreta os metais; carbono é usado sólido.","Use the indicated pixel ratio. Melt the metals; carbon stays solid."),
+                    tr("Junte os metais líquidos em uma única região conectada.","Join the liquid metals in one connected region."),
+                    tr("Deixe esfriar para formar a liga.","Let the mixture cool to form the alloy.")
+                ]:[
+                    tr("Coloque a quantidade proporcional exata dos ingredientes em uma área de 5 × 5.","Place the exact proportional ingredient counts within a 5 × 5 area."),
+                    tr("Ponha um pixel de Mineral Flux no centro.","Place one Mineral Flux pixel at the center."),
+                    tr("Aguarde a transformação dos ingredientes.","Wait for the ingredients to transform.")
+                ];
+                for(const step of items)steps.appendChild(make("li","",step));procedure.appendChild(steps);
+                procedure.appendChild(make("p","mg-note",r.fiction?tr("Liga fictícia. Receita e propriedades são experimentais dentro do jogo.","Fictional alloy. Recipe and properties are experimental in-game."):tr("Proporção e condições simuladas pelo mod, não um procedimento químico real.","Ratio and conditions are simulated by the mod, not a real chemical procedure.")));
+            }else if(r.kind==="reaction"){
+                const rule=r.rule,grid=make("div","mg-conditions");
+                condition(grid,tr("Chance por tentativa","Chance per attempt"),typeof rule.chance==="number"?Number((rule.chance*100).toPrecision(6))+"%":undefined);
+                condition(grid,tr("Temperatura mín.","Min. temperature"),rule.tempMin!==undefined?rule.tempMin+" °C":undefined);
+                condition(grid,tr("Temperatura máx.","Max. temperature"),rule.tempMax!==undefined?rule.tempMax+" °C":undefined);
+                condition(grid,tr("Carga elétrica","Electric charge"),rule.charged?tr("Necessária","Required"):undefined);
+                if(rule.burning1!==undefined)condition(grid,tr("Pixel 1 queimando","Pixel 1 burning"),rule.burning1?tr("Sim","Yes"):tr("Não","No"));
+                if(rule.burning2!==undefined)condition(grid,tr("Pixel 2 queimando","Pixel 2 burning"),rule.burning2?tr("Sim","Yes"):tr("Não","No"));
+                if(grid.children.length)procedure.appendChild(grid);
+                const extra=Object.keys(rule).filter(k=>!["elem1","elem2","chance","tempMin","tempMax","charged","burning1","burning2"].includes(k));
+                procedure.appendChild(make("p","mg-note",tr("Regra de contato registrada no jogo. A chance, quando indicada, é por tentativa da simulação.","Contact rule registered by the game. Chance, when shown, is per simulation attempt.")));
+                if(extra.length)procedure.appendChild(make("p","mg-note",tr("Outras propriedades da regra: ","Other rule properties: ")+extra.join(", ")));
+            }else{
+                const grid=make("div","mg-conditions");
+                condition(grid,tr("Ferramenta / processo","Tool / process"),variantName(r.subkind));
+                if(r.threshold!==undefined)condition(grid,tr("Temperatura","Temperature"),r.threshold+" °C");
+                procedure.appendChild(grid);
+                procedure.appendChild(make("p","mg-note",tr("Transformação registrada nas propriedades do elemento.","Transformation registered in the element properties.")));
+            }
+            const ids=section(detail,tr("IDs dos resultados","Result IDs"));
+            ids.appendChild(make("p","mg-id",[...new Set(r.out.flat())].map(id=>id===null?tr("(consumido)","(consumed)"):String(id)).join(" · ")));
+            detail.scrollTop=reset?0:old;
+        }
+        search.addEventListener("input",()=>{query=search.value;limit=36;refresh(true);});
+        sortSelect.addEventListener("change",()=>{sort=sortSelect.value;limit=36;refresh(true);});
+        overlay.addEventListener("click",e=>{if(e.target===overlay)close();e.stopPropagation();});
+        for(const event of ["pointerdown","pointerup","mousedown","mouseup","touchstart","touchend","wheel","contextmenu","keyup","keypress"]){
+            overlay.addEventListener(event,e=>e.stopPropagation());
+        }
+        overlay.addEventListener("keydown",e=>{
+            e.stopPropagation();
+            if(e.key==="Escape"){e.preventDefault();close();}
+            if(e.key==="Tab"){
+                const focusables=[...panel.querySelectorAll("button:not([disabled]),input,select")].filter(n=>n.getClientRects().length);
+                const first=focusables[0],last=focusables[focusables.length-1];
+                if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}
+                else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
+            }
+        });
+        localize();document.body.appendChild(overlay);refresh(true);search.focus();
     }
-    elements.sl_mix_guide={name:"Mix Guide",color:"#a8d5e8",category:"tools",canPlace:false,excludeRandom:true,desc:"Open the searchable mixture guide.",tool(){openMixGuide();},onSelect(){openMixGuide();}};
+    elements.sl_mix_guide={name:"Mix Guide",color:["#75dca0","#a4f9c1"],category:"tools",canPlace:false,excludeRandom:true,desc:"Browse casting, minerals, reactions and material variants.",tool(){openMixGuide();},onSelect(){openMixGuide();}};
 
     if(typeof runAfterAutogen==="function") runAfterAutogen(setup); else setup();
     if(typeof runAfterLoad==="function") runAfterLoad(setup); // compatible with generated states and late reactions
@@ -367,3 +731,4 @@
     if(typeof runAfterLoad==="function")runAfterLoad(chemistry);
 
 })();
+

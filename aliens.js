@@ -1,4 +1,4 @@
-// Aliens V0.1 - SandLab
+// Aliens V0.2 - SandLab
 (() => {
     const alcance = 35;
     const recarga = 45;
@@ -48,10 +48,10 @@
         density:1080,
         temp:37,
         tempHigh:100,
-        stateHigh:"cooked_meat",
+        stateHigh:"slime",
         tempLow:-25,
-        stateLow:"frozen_meat",
-        breakInto:"meat",
+        stateLow:"slime",
+        breakInto:"slime",
         conduct:0.05
     };
 
@@ -65,8 +65,8 @@
 
             if (p.del || p.element !== cabeca) return;
 
-            if (ler(p.x,p.y+1)?.element !== corpo) {
-                changePixel(p,"meat",false);
+            if (p.dead || ler(p.x,p.y+1)?.element !== corpo) {
+                changePixel(p,"slime",false);
             }
         }
     };
@@ -122,8 +122,8 @@
             const {x,y}=p;
             const h=ler(x,y-1);
 
-            if (h?.element !== cabeca) {
-                return changePixel(p,"meat",false);
+            if (p.dead || h?.element !== cabeca) {
+                return changePixel(p,"slime",false);
             }
 
             if (livre(x,y+1)) {

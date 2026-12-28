@@ -1,4 +1,4 @@
-// SandLab Chromaforge V0.1 — collective casting and mineral synthesis
+// SandLab Chromaforge V0.2 — collective casting and mineral synthesis
 // All recipes, colors and new melting ranges are game abstractions, not lab procedures.
 (() => {
     const metals = new Map(), liquidInputs = new Map(), solidInputs = new Map();
@@ -338,4 +338,32 @@
 
     if(typeof runAfterAutogen==="function") runAfterAutogen(setup); else setup();
     if(typeof runAfterLoad==="function") runAfterLoad(setup); // compatible with generated states and late reactions
+
+    // V0.2: conservative chemistry subset. Pixel reactions are gameplay abstractions.
+    function chemistry(){
+        const metal=k=>metals.get(k)?.solid;
+        const mineral=k=>minerals.find(r=>r.key===k)?.id;
+        function reaction(a,b,rule){
+            if(!a||!b||!exist(a)||!exist(b))return;
+            const e=elements[a];e.reactions??={};
+            if(!e.reactions[b])e.reactions[b]=rule;
+        }
+        // Oxidation of heated metals in oxygen; no room-temperature instant oxidation.
+        for(const [k,product,t] of [["copper","copper_oxide_ii",350],["zinc","zinc_oxide",450],["titanium","titanium_dioxide",650],["chromium","chromium_oxide",700],["tungsten","tungsten_oxide",600]]){
+            reaction(metal(k),"oxygen",{elem1:mineral(product),elem2:null,tempMin:t,chance:0.025});
+        }
+        // Magnetite oxidizes toward hematite at elevated temperature.
+        reaction(mineral("magnetite"),"oxygen",{elem1:mineral("hematite"),elem2:null,tempMin:450,chance:0.025});
+        // Mechanical variants: crushed minerals retain the parent's chemistry.
+        for(const r of minerals){
+            if(!exist(r.id))continue;
+            const e=elements[r.id],powder=r.id+"_sl_powder";
+            if(e.state!=="solid"||e.breakInto||exist(powder))continue;
+            elements[powder]={name:r.name+" Powder",color:e.color,behavior:POWDER,category:"powders",state:"solid",density:e.density,conduct:e.conduct??0,desc:"Crushed "+r.name+". Same chemical composition.",reactions:{...(e.reactions||{})}};
+            e.breakInto=powder;
+        }
+    }
+    if(typeof runAfterAutogen==="function")runAfterAutogen(chemistry);else chemistry();
+    if(typeof runAfterLoad==="function")runAfterLoad(chemistry);
+
 })();

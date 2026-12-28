@@ -1,4 +1,4 @@
-// SandLab Chromaforge V0.2.1 — collective casting and mineral synthesis
+// SandLab Chromaforge V0.2.2 — collective casting and mineral synthesis
 // All recipes, colors and new melting ranges are game abstractions, not lab procedures.
 (() => {
     const metals = new Map(), liquidInputs = new Map(), solidInputs = new Map();
@@ -324,7 +324,7 @@
         const titleCase=v=>String(v).replace(/^sl_/,"").replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase());
         const name=id=>id===null?tr("Consumido","Consumed"):elements[id]?.name||titleCase(id);
         const palette=id=>{
-            const c=elements[id]?.color, a=Array.isArray(c)?c:[c];
+            const c=previewThermalPalette(id)??elements[id]?.color, a=Array.isArray(c)?c:[c];
             return a.filter(v=>typeof v==="string"&&v.length>0&&v.length<100).slice(0,12);
         };
         const asOptions=v=>Array.isArray(v)?v.flat(Infinity):[v];
@@ -497,7 +497,7 @@
         const cards=make("div","mg-card-list");list.appendChild(cards);
         const more=btn("mg-more","",()=>{limit+=36;renderList(false);});list.appendChild(more);
         main.append(toolbar,list);
-        const footer=make("footer","mg-footer"),foot1=make("span","","CHROMAFORGE • V0.2.1"),foot2=make("span");footer.append(foot1,foot2);panel.appendChild(footer);overlay.appendChild(panel);
+        const footer=make("footer","mg-footer"),foot1=make("span","","CHROMAFORGE • V0.2.2"),foot2=make("span");footer.append(foot1,foot2);panel.appendChild(footer);overlay.appendChild(panel);
         function close(){
             overlay.remove();
             if(previousFocus?.isConnected&&typeof previousFocus.focus==="function")previousFocus.focus();
@@ -729,6 +729,161 @@
     }
     if(typeof runAfterAutogen==="function")runAfterAutogen(chemistry);else chemistry();
     if(typeof runAfterLoad==="function")runAfterLoad(chemistry);
+
+    // V0.2.2 — visible incandescence. The renderer changes appearance only:
+    // no assignments to pixel.temp, pixel.color, states, reactions or movement.
+    // This absolute-temperature ramp is a stylized game effect, not a pyrometer.
+    const heatRamp=[
+        [400,105,17,7],[500,166,29,8],[650,237,48,10],[800,255,85,15],
+        [1050,255,148,35],[1300,255,189,67],[1700,255,220,128],
+        [2200,255,240,185],[3000,255,249,234]
+    ];
+    const heatFamilies=new Map(), heatOriginals=new Map(), heatPixels=new WeakMap(), heatCache=new Map();
+    const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
+    const heatHex=(r,g,b)=>"#"+[r,g,b].map(v=>Math.round(clamp(v,0,255)).toString(16).padStart(2,"0")).join("");
+    const heatOpacity=temp=>{
+        const u=clamp((temp-400)/150,0,1);
+        return u*u*(3-2*u);
+    };
+    function heatColor(temp,shade=0){
+        // A tiny, stable grain variation preserves the game's pixel texture.
+        // Quantization and caching limit work on large pools of molten metal.
+        const t=Math.round(clamp(temp,400,3000)/5)*5;
+        const key=t*10+shade+2;
+        if(heatCache.has(key))return heatCache.get(key);
+        let i=1;
+        while(i<heatRamp.length-1&&t>heatRamp[i][0])i++;
+        const a=heatRamp[i-1],b=heatRamp[i],f=clamp((t-a[0])/(b[0]-a[0]),0,1);
+        const color=heatHex(...[1,2,3].map(j=>a[j]+(b[j]-a[j])*f+shade*5));
+        heatCache.set(key,color);return color;
+    }
+    const heatPalette=id=>{
+        const p=elements[id]?.color;
+        return (Array.isArray(p)?p:[p]).filter(c=>typeof c==="string"&&c.length);
+    };
+    function heatRGB(c){
+        if(typeof c!=="string")return null;
+        if(/^#[0-9a-f]{6}$/i.test(c))return [1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
+        if(/^#[0-9a-f]{3}$/i.test(c))return [...c.slice(1)].map(v=>parseInt(v+v,16));
+        const m=c.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+        return m?m.slice(1,4).map(Number):null;
+    }
+    function heatBlend(base,glow,amount){
+        const a=heatRGB(base),b=heatRGB(glow);
+        if(!a||!b)return amount>=.5?glow:base;
+        return heatHex(...a.map((v,i)=>v+(b[i]-v)*amount));
+    }
+    function heatSample(pixel,family){
+        let entry=heatPixels.get(pixel);
+        if(!entry){
+            const seed=(Math.imul(pixel.x|0,73856093)^Math.imul(pixel.y|0,19349663)^Math.imul(pixel.start|0,83492791))>>>0;
+            entry={seed,shade:seed%5-2,root:null,element:null,native:null,base:null};
+            heatPixels.set(pixel,entry);
+        }
+        if(entry.root!==family.root||entry.element===null){
+            const colors=family.liquid&&family.root?heatPalette(family.root):[];
+            entry.base=colors.length?colors[entry.seed%colors.length]:pixel.color;
+        }else if(!family.liquid&&entry.element===pixel.element&&entry.native!==pixel.color){
+            // Keep real paint and stain changes on solids; never store glow as color.
+            entry.base=pixel.color;
+        }
+        // When the same pixel melts/freezes, carry its base tone across the transition.
+        entry.root=family.root;entry.element=pixel.element;entry.native=pixel.color;
+        return entry;
+    }
+    function heatDefault(pixel,ctx){
+        if(typeof drawDefault==="function")return drawDefault(ctx,pixel);
+        if(typeof drawSquare==="function")drawSquare(ctx,pixel.color,pixel.x,pixel.y);
+    }
+    function heatView(){
+        return typeof viewInfo!=="undefined"&&typeof view!=="undefined"?viewInfo[view]:null;
+    }
+    function thermalRenderer(pixel,ctx){
+        const activeView=heatView();
+        // Do not cover the game's temperature map or other non-color views.
+        if(activeView&&activeView.colorEffects!==true)return heatDefault(pixel,ctx);
+        const family=heatFamilies.get(pixel.element);
+        if(!family||typeof drawSquare!=="function"||!Number.isFinite(pixel.temp))return heatDefault(pixel,ctx);
+        const amount=heatOpacity(pixel.temp);
+        if(!amount&&!family.liquid){
+            // Preserve specialized unrelated textures, but replace old HEATGLOW/MOLTEN.
+            const old=heatOriginals.get(pixel.element);
+            const presets=typeof renderPresets!=="undefined"?renderPresets:null;
+            if(typeof old==="function"&&old!==presets?.HEATGLOW&&old!==presets?.MOLTEN)return old(pixel,ctx);
+            return heatDefault(pixel,ctx);
+        }
+        const sample=heatSample(pixel,family),base=sample.base||pixel.color;
+        const color=amount>=1?heatColor(pixel.temp,sample.shade):amount?heatBlend(base,heatColor(pixel.temp,sample.shade),amount):base;
+        drawSquare(ctx,color,pixel.x,pixel.y,undefined,pixel.alpha??1);
+        if(pixel.charge&&!elements[pixel.element]?.colorOn&&!(typeof view!=="undefined"&&view===2)){
+            drawSquare(ctx,"#ffff00",pixel.x,pixel.y,undefined,.5);
+        }
+    }
+    function registerHeat(id,root=id,liquid=false){
+        if(!exist(id))return;
+        const e=elements[id],prev=heatFamilies.get(id);
+        // Shared molten products (e.g. magma) do not have a unique cold parent.
+        if(prev&&prev.root!==root)root=null;
+        heatFamilies.set(id,{root,liquid});
+        if(e.renderer!==thermalRenderer){
+            heatOriginals.set(id,e.renderer);e.renderer=thermalRenderer;
+        }
+    }
+    function heatTargets(v){return (Array.isArray(v)?v.flat():[v]).filter(id=>typeof id==="string"&&exist(id));}
+    function setupThermal(){
+        const roots=new Set([
+            ...Array.from(metals.values(),m=>m.solid),
+            ...recipes.map(r=>r.solid),...minerals.map(r=>r.id),
+            ...minerals.map(r=>r.id+"_sl_powder"),
+            "rock","rock_wall","basalt","tuff"
+        ]);
+        for(const id of roots){
+            if(!exist(id))continue;
+            const e=elements[id];
+            if(e.state==="gas")continue;
+            if(e.state==="liquid"){
+                // Mercury is already liquid at room temperature; it must not glow then.
+                const frozen=heatTargets(e.stateLow).find(k=>elements[k].state==="solid");
+                const root=frozen||id;
+                if(frozen)registerHeat(frozen,root,false);
+                registerHeat(id,root,true);continue;
+            }
+            registerHeat(id,id,false);
+            const targets=new Set([...heatTargets(e.stateHigh),"molten_"+id]);
+            for(const target of targets){
+                if(!exist(target)||elements[target].state!=="liquid")continue;
+                // Direct molten states only. Do not change unrelated liquids made by decomposition.
+                const back=heatTargets(elements[target].stateLow);
+                if(target==="magma"||target==="molten_"+id||back.includes(id)){
+                    registerHeat(target,id,true);
+                }
+            }
+        }
+        // Also catch nonstandard molten names discovered by collective casting setup.
+        for(const m of [...metals.values(),...recipes]){
+            if(m.melt!==m.solid&&elements[m.melt]?.state==="liquid")registerHeat(m.melt,m.solid,true);
+        }
+    }
+    function previewThermalPalette(id){
+        const f=heatFamilies.get(id),e=elements[id];
+        if(!f?.liquid||!Number.isFinite(e.temp))return null;
+        const base=heatPalette(f.root||id);
+        if(!base.length)return null;
+        const amount=heatOpacity(e.temp);
+        return Array.from({length:5},(_,i)=>heatBlend(base[i%base.length],heatColor(e.temp,i-2),amount));
+    }
+    // In builds which skip element renderers when textures are disabled, the
+    // official per-pixel render hook maintains the effect without mutating pixels.
+    if(typeof renderEachPixel==="function"){
+        renderEachPixel((pixel,ctx)=>{
+            if(typeof settings==="undefined"||settings.textures!==0||heatView()?.fancy===false)return;
+            const current=heatView();
+            if(!heatFamilies.has(pixel.element)||(current&&current.colorEffects!==true))return;
+            if(heatFamilies.get(pixel.element).liquid||pixel.temp>400)thermalRenderer(pixel,ctx);
+        });
+    }
+    if(typeof runAfterAutogen==="function")runAfterAutogen(setupThermal);else setupThermal();
+    if(typeof runAfterLoad==="function")runAfterLoad(setupThermal);
 
 })();
 

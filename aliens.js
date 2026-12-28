@@ -1,4 +1,4 @@
-// Aliens V0.4 - SandLab
+// Aliens V0.4.1 - SandLab
 (() => {
     const alcance = 35;
     const recarga = 45;
@@ -18,7 +18,7 @@
 
     elements.alien_verde = {
         name:"Alien",
-        category:"aliens",
+        category:"life",
         color:["#a6ff54","#47bc46"],
         state:"solid",
         density:1080,
@@ -42,7 +42,7 @@
     };
 
     const tecido = {
-        category:"aliens",
+        category:"life",
         hidden:true,
         state:"solid",
         density:1080,
@@ -165,7 +165,7 @@
     elements.alien_brilho = {
         color:"#5deaff",
         hidden:true,
-        category:"aliens",
+        category:"life",
         state:"gas",
         density:0.01,
 
@@ -177,7 +177,7 @@
     elements[raio] = {
         color:"#eeffff",
         hidden:true,
-        category:"aliens",
+        category:"life",
         state:"gas",
         density:0.01,
         glow:true,
@@ -265,7 +265,7 @@
         delete p.slClockTick; delete p.slAge; delete p.slGrowth; delete p.slNext;
     }
     elements[eclosao]={
-        category:"aliens", hidden:true, state:"solid", density:1080,
+        category:"life", hidden:true, state:"solid", density:1080,
         temp:37, name:"Infected Hatching", color:"#94bd51", sandLabAlien:true,
         tick(p){ liberarLarva(p); }
     };
@@ -479,7 +479,7 @@
             tempLow:c.tempLow??-25, hardness:c.hardness||.03,
             sandLabAlien:true, color:c.colors};
         elements[c.id]={
-            ...fisica, name:c.name, category:"aliens", hidden:false,
+            ...fisica, name:c.name, category:"life", hidden:false,
             maxSize:1,singleColor:true,desc:c.desc,
             tick(p){ spawnCasta(p,c); }
         };

@@ -1,4 +1,4 @@
-// Aliens V0.3 - SandLab
+// Aliens V0.3.1 - SandLab
 (() => {
     const alcance = 35;
     const recarga = 45;
@@ -438,5 +438,24 @@
                 if(p.dead||!r||r.element!==ident(c)||!p.slId||r.slId!==p.slId) virarSlime(p);
             }
         };
+    }
+    // Oculta as peças mesmo quando o jogo revela elementos descobertos.
+    const internos = [cabeca, corpo, raio, "alien_brilho"];
+    for (const c of castas) {
+        internos.push(ident(c));
+        if (c.w*c.h > 1) internos.push(pele(c));
+    }
+    for (const id of internos) {
+        elements[id].hidden = true;
+        elements[id].excludeRandom = true;
+    }
+    if (typeof document !== "undefined") {
+        const styleId = "sandlab-alien-menu";
+        const style = document.getElementById(styleId) || document.createElement("style");
+        style.id = styleId;
+        style.textContent = internos.map(id =>
+            `#elementButton-${id}, button[element="${id}"], .elementButton[element="${id}"]`
+        ).join(",\n") + " { display: none !important; }";
+        if (!style.parentNode) (document.head || document.documentElement).appendChild(style);
     }
 })();
